@@ -10,6 +10,7 @@ from nstrip.models.plan import Diagnosis, Plan, Status
 from nstrip.models.problem import ProblemInstance
 from nstrip.solve.core import minimise_core
 from nstrip.solve.relax import relax_all
+from nstrip.solve.repair import pareto_repairs
 from nstrip.solve.solver import make_solver, optimise_plan
 
 
@@ -22,8 +23,14 @@ def solve(p: ProblemInstance, timeout_ms: int = SOLVER_TIMEOUT_MS) -> tuple[Stat
     if r == z3.unknown:
         return Status.SOLVER_TIMEOUT, None, None
     core, raw_size, minimal, calls = minimise_core(enc, timeout_ms)
+    relaxations = relax_all(enc, core, timeout_ms)
+    repairs, complete = [], True
+    if not any(r.restores_feasibility and r.action != "drop_must_visit" for r in relaxations):
+        # no single change keeps every place: offer combined ones (single-change repairs are listed already)
+        repairs, complete = pareto_repairs(enc, timeout_ms)
+        repairs = [r for r in repairs if len(r.changes) > 1]
     return Status.UNSAT, None, Diagnosis(
         core=core, raw_core_size=raw_size, is_minimal=minimal,
         world_facts=[c for c in core if parse_cid(c)[0] in (K.OPENING, K.SHOWTIME)],
-        relaxations=relax_all(enc, core, timeout_ms), solver_calls=calls,
+        relaxations=relaxations, repairs=repairs, repairs_complete=complete, solver_calls=calls,
     )

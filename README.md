@@ -27,7 +27,7 @@ Specs: [context/PRD.md](context/PRD.md) (what), [context/ARCHITECTURE.md](contex
 
 ```bash
 uv sync --extra dev            # Python 3.11+, or: pip install -e ".[dev]"
-uv run pytest -q               # ~355 tests, offline, ~20 s
+uv run pytest -q               # ~575 tests, offline, a few minutes
 uv run nstrip-app              # UI at http://127.0.0.1:7860 (examples work offline via "Re-solve")
 ```
 
@@ -99,6 +99,8 @@ src/nstrip/app/          Gradio UI
 ## Limits (say these at the viva)
 
 - The guarantee is about the **extracted** constraints; extraction accuracy is measured, not assumed.
-- Single day, single city, one opening window per place, approximate KB values (see `checked` in the CSV).
-- Cores are **minimal** (irreducible), not minimum. Relaxations are per member, each re-solved on the full problem.
+- Single city, one opening window per place, approximate KB values (see `checked` in the CSV). Trips of up to 7
+  days with the same hours and base every day; multi-day is tested offline, but not yet on the LLM or the benchmark.
+- Cores are **minimal** (irreducible), not minimum. Single fixes are per member, each re-solved on the full problem;
+  with several conflicts, combined repairs are the exact Pareto front (at most 5 shown).
 - Above ~15 places the optional-subset optimisation is not always proven optimal within budget (plans stay valid).

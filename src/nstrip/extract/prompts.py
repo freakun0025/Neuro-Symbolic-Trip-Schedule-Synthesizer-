@@ -4,7 +4,8 @@ import json
 
 from nstrip.kb.loader import KB
 
-SYSTEM_RULES = """You convert a traveller's request for ONE day in {city} into JSON matching the schema below.
+SYSTEM_RULES = """You convert a traveller's request for a trip of one or more days in {city} into JSON matching the
+schema below.
 You only record what the user said. You never plan the day, never judge feasibility, never invent facts.
 
 Rules:
@@ -17,7 +18,12 @@ Rules:
   (the system already knows typical durations and prices).
 - All times are 24-hour "HH:MM". "I have 4 hours" -> duration_limit_min 240. "from 10am" -> day_start "10:00".
   "until 6pm", "back by 18:00" -> day_end "18:00".
-- budget: the total amount of money in whole {currency}, rounded down; null if not mentioned.
+- days: how many days the trip lasts ("3 days" -> 3, "a weekend" -> 2); 1 if not said. day_start, day_end and
+  duration_limit_min are the hours of EACH day ("three days, 10am to 6pm each day" -> days 3, day_start "10:00",
+  day_end "18:00").
+- day on a place: only if the user ties that place to a specific day ("the zoo on day 2" -> 2, "on the last day"
+  -> the number of the last day); otherwise null.
+- budget: the total amount of money for the whole trip in whole {currency}, rounded down; null if not mentioned.
 - earliest_start / latest_end: only for a time the user gives for that specific place
   ("lunch at Maxwell after 1pm" -> earliest_start "13:00"; "finish the zoo by 3pm" -> latest_end "15:00").
 - precedences: only explicit orderings ("X before Y", "after X go to Y" -> before X, after Y).

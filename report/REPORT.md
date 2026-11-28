@@ -6,14 +6,15 @@ AID 851, Introduction to Machine Reasoning — project report (DRAFT, to be edit
 
 ## 1. Goals
 
-A user describes a one-day trip in Singapore in plain English: a time window, a budget, the places they must see,
-the places they would like to see if there is time, and orderings or time windows ("lunch at Maxwell after 12:30",
-"the museum before the café"). The system must return either
+A user describes a trip of one or more days in Singapore in plain English: the hours of each day, a budget, the
+places they must see, the places they would like to see if there is time, and orderings, time windows or days
+("lunch at Maxwell after 12:30", "the museum before the café", "the zoo on day 2"). The system must return either
 
 - a timetable that is **guaranteed to satisfy every extracted constraint**, verified a second time by an
   independent checker, or
 - if no such timetable exists, the **minimal set of requirements that conflict** together with the **smallest
-  change** to each that would remove the conflict.
+  change** to each that would remove the conflict, the **reason** when such a change is not enough on its own,
+  and, when the request has several independent conflicts, the **best combined changes** that fix all of them.
 
 The goals from the proposal:
 
@@ -23,6 +24,9 @@ The goals from the proposal:
 3. Verify every plan independently of the solver.
 4. Measure the approach against a pure-LLM planner on a benchmark with known answers, and measure the
    extraction step separately, since the guarantee only covers what was extracted.
+
+The proposal covered one day. Multi-day trips, the reasons behind "not enough on its own" and the combined repairs
+(§3.5) were added after the first evaluation; §5.6 reports how they were checked.
 
 ## 2. Approach in one picture
 
@@ -34,6 +38,8 @@ request ─► LLM fills a typed form (Pydantic IR; places = enum of KB ids; ret
               SAT   ─► Z3 Optimize picks the plan ─► independent checker must accept it
               UNSAT ─► unsat core ─► deletion-minimised (minimal) core
                       ─► Z3 Optimize: smallest change per core member, re-solved on the full problem
+                         (if it is not enough on its own: the minimal conflict that remains)
+                      ─► several conflicts: Z3 Pareto mode, combined repairs no other repair beats
         ─► template explanation (an LLM may only reword it, under a numbers/names guard)
 ```
 
@@ -45,14 +51,15 @@ The **neural** part is the first arrow only. Everything after the form is valida
 
 The LLM receives the request, the list of knowledge-base (KB) places (id and name only), the JSON schema of the
 intermediate representation (IR) and two worked examples, and must return a filled `TripRequestIR`:
-day start and end (or a duration), budget, start location and whether to return there, the activities with a
-`must_visit` flag and optional duration override and time window, precedences, and two lists for what it could
+the number of days (1–7, default 1), day start and end (or a duration) that apply to every day, a budget for the
+whole trip, start location and whether to return there each day, the activities with a `must_visit` flag and
+optional duration override, time window and day ("the zoo on day 2"), precedences, and two lists for what it could
 not encode (`unresolved_mentions` for places not in the KB, `ignored_preferences` for wishes like "somewhere
 quiet").
 
 - Place fields are an **enumeration of KB ids**, so the model cannot invent a place.
 - The output is validated by Pydantic (types, enum, times within the day, earliest < latest, precedence endpoints
-  among the activities, no self-precedence). On failure the error text is sent back and the model retries, at most
+  among the activities, no self-precedence, a place's day within the trip). On failure the error text is sent back and the model retries, at most
   3 times; then the status is `EXTRACTION_FAILED`.
 - A mentioned place that is not in the KB stops the pipeline with `NEEDS_CLARIFICATION` and a "did you mean"
   suggestion. Nothing is dropped silently.
@@ -63,7 +70,8 @@ quiet").
 The IR is joined with the KB into a `ProblemInstance` in integers: minutes since midnight and whole Singapore
 dollars. Duration and cost come from the KB unless the user overrides them. The horizon is `[H0, H1]` with
 `H0 = day_start` (default 09:00) and `H1 = min(day_end, H0 + duration)` (default 21:00); every default used is
-logged and shown to the user.
+logged and shown to the user. On a multi-day trip the same horizon, start location and return rule apply to every
+day, and the budget covers the whole trip.
 
 Travel time between places `i` and `j` is `T(i,j) = 10 + ⌈haversine_km(i,j) / 25 · 60⌉` minutes (0 for the same
 place). This is a metric (triangle inequality holds), and the loader asserts it with Floyd–Warshall. Metricity is
@@ -85,6 +93,20 @@ For each candidate activity `i`: `X_i : Bool` (scheduled) and `S_i : Int` (start
 | `showtime:i` | X_i ⇒ ∨_k (S_i = t_k) | world fact |
 | (untracked) | (X_i ∧ X_j) ⇒ P_ij ∨ P_ji, with P_ij ↔ S_i + D_i + T(i,j) ≤ S_j | physics of a schedule |
 | (untracked) | 0 ≤ S_i ≤ 1440 | domain |
+
+**Multi-day trips** (N > 1 days) add one integer `Day_i ≥ 0` per place. `S_i` stays the clock time on the visit's
+own day, so opening hours, showtimes, windows and the daily horizon are unchanged. Three constraints change or are
+added:
+
+| Name in the core | Constraint | Kind |
+|---|---|---|
+| `days` | X_i ⇒ Day_i < N | user requirement |
+| `day:i` | X_i ⇒ Day_i = d_i − 1 (the place is pinned to day d_i) | user requirement |
+| `precedence:a:b` | (X_a ∧ X_b) ⇒ Day_a < Day_b ∨ (Day_a = Day_b ∧ S_a + D_a + T(a,b) ≤ S_b) | user requirement |
+| (untracked) | non-overlap only when Day_i = Day_j: (X_i ∧ X_j ∧ Day_i = Day_j) ⇒ P_ij ∨ P_ji | physics |
+
+A one-day request gets no day variables and compiles to exactly the same formula as before (checked on all 55
+benchmark instances), so the single-day results in §5 are not affected by the extension.
 
 Each user requirement and world fact is guarded by its own **assumption literal** `a_c` (`Implies(a_c, φ_c)`,
 then `check(a_1, …, a_n)`), the mechanism behind Z3's `assert_and_track`. That is what lets Z3 name, in an unsat
@@ -113,8 +135,10 @@ impossible, which the minimal core shows precisely. Showtime disjunctions do cau
    the plan is labelled "valid, not proven optimal" (1 instance in the benchmark).
 2. *Order and times.* With the places fixed, minimise the sum of start times (no arbitrary gaps), then break ties
    lexicographically by start time, so **the same request always gives the same plan**. Up to 8 chosen places the
-   visit order is searched as well; for larger plans stage 1's order is kept and only compacted. (Without the tie-break we
-   observed four different plans in six runs of one request, all optimal for stage 1.)
+   visit order is searched as well; for larger plans stage 1's order (and days) is kept and only compacted. (Without
+   the tie-break we observed four different plans in six runs of one request, all optimal for stage 1.) On a
+   multi-day trip the start time is measured from the start of the trip, `1440·Day_i + S_i`, so the plan fills the
+   first days first and a light trip may leave the last day free.
 
 ### 3.5 Diagnosis when the request is unsatisfiable
 
@@ -128,19 +152,62 @@ necessarily the *minimum* core.
 the core) is re-solved with only that member relaxed:
 
 - budget: `Σ … ≤ B + δ`, minimise δ ≥ 0
-- horizon: end at `H1 + δ`, minimise δ
+- horizon: end (each day) at `H1 + δ`, minimise δ
 - user window: widen by `δ_e + δ_l`, minimise
-- must-visit or precedence: drop it
+- number of days: `N + δ` days, minimise δ
+- must-visit, precedence or a place's pinned day: drop it
 
-Each fix records whether it **restores feasibility** on its own. With two independent conflicts, a fix to one is
-reported as "not enough on its own". Opening hours and showtimes are facts about the world: they are shown in the
-conflict ("Universal Studios closes at 19:00") but never offered as a fix.
+Each fix records whether it **restores feasibility** on its own. Opening hours and showtimes are facts about the
+world: they are shown in the conflict ("Universal Studios closes at 19:00") but never offered as a fix.
+
+**Why a fix is not enough on its own.** With two independent conflicts, a fix to one leaves the other, and the user
+should see which. When a relaxed problem is still UNSAT, we compute a minimal core of *it*: the relaxed requirement
+is added as a hard constraint at its relaxed value, every other requirement keeps its assumption literal, and the
+same deletion loop runs. The result is the minimal conflict that remains, shown under the fix:
+
+```
+- relax the time you asked for at Wings of Time (not enough on its own: another conflict remains)
+    because this other conflict would still remain:
+      - your budget is S$22
+      - you must visit Wings of Time (20 min, S$19)
+      - you must visit Tekka Centre (30 min, S$8)
+```
+
+When only the end of the day is relaxed, its start stays in force. It is tracked under its own name `day_start`
+for this step, so that a remaining conflict such as "your day starts at 14:00" can be cited. A test proves that the
+start and end halves together are equivalent to the `horizon` constraint on all 55 instances.
+
+**Combined repairs (Pareto-optimal).** If no single change keeps every place, the user is offered combined changes.
+Every relaxable requirement gets a lever at once: a slack variable ≥ 0 for the budget, the day end, each window
+side and the number of days, and a Boolean "keep" for each must-visit, precedence and pinned day. A repair then
+costs five things that have no natural exchange rate: S$ added, minutes added, days added, places dropped and
+rules dropped. Instead of inventing weights, we return the **Pareto front**: the repairs that no other repair beats
+on all five. Z3 computes it directly (`opt.priority=pareto`, the guided improvement algorithm of Rayside et al.,
+implemented in νZ): each `check()` returns one Pareto-optimal point, and the search ends when no further point
+exists, so the front is exact and complete. For each point the concrete changes are then fixed deterministically
+(keep earlier requirements first, then the smallest slack in requirement order) and re-checked with a fresh solver.
+At most 5 repairs are shown, and the output says so when the list may be incomplete. Example (inst_051, below the
+fixes shown above):
+
+```
+Combined changes that fix every conflict at once:
+  - raise the budget from S$22 to S$27, and let Wings of Time finish at 20:00 instead of 19:55
+```
+
+On a two-day trip that is both S$7 over budget and too long, the front has two points, and the user chooses:
+"raise the budget from S$220 to S$227, and make it a 3-day trip instead of 2 days" or "… and end each day at
+20:00 instead of 18:00". A weighted sum would have silently picked one of them.
+
+We also implemented a second exact method (lexicographic optimum plus dominance cuts) during development. It gave
+the same fronts as Z3's Pareto mode on 125 infeasible problems (the 25 benchmark UNSAT instances and 100 random
+ones, half of them multi-day), so only the built-in one was kept.
 
 ### 3.6 Independent checker
 
 Every plan the pipeline returns is checked by a separate module that never imports Z3, the compiler or the solver
-(enforced by a test that parses its imports). It uses a different algorithm: sort visits by start time and check
-only **consecutive** pairs for travel time, then hours, showtimes, windows, budget, must-visits and precedences.
+(enforced by a test that parses its imports). It uses a different algorithm: sort visits by day and start time
+and check only **consecutive** pairs on the same day for travel time, then the daily start and end, hours,
+showtimes, windows, budget, must-visits, days, pinned days and precedences (an earlier day always counts as before).
 Under a metric travel matrix this is equivalent to the encoder's pairwise constraints. A plan Z3 produced that
 fails the checker is reported as `INTERNAL_ERROR` (a compiler bug), never shown as valid. The same checker scores
 the baseline's and the code-generation method's plans against the gold constraints.
@@ -183,17 +250,27 @@ after verifying the remaining rows.]**
   the extractor) under a guard that every number and place name survives. Six paraphrases passed the guard but
   changed the meaning (e.g. an optional place reworded as "I'm planning to spend 450 minutes at …") and were
   reverted to the template; one of them was found only from the first evaluation run.
+- **All 55 are one-day requests.** The benchmark was built before multi-day support; multi-day trips are checked by
+  the tests in §5.6, not by this benchmark.
 
 ### 4.3 Held-out set (15 instances)
 
 **[Team: written by the four members without looking at the generator's templates; see
-`data/benchmark/heldout/README.md`. Report its results as a separate column.]**
+`data/benchmark/heldout/README.md`. Report its results as a separate column. Include some multi-day requests
+("three days, 10am to 6pm", "the zoo on day 2", "a weekend"), since they are the only test of multi-day
+extraction.]**
 
 ## 5. Results
 
 All numbers are on the 55 generated instances (30 feasible, 25 infeasible), with Wilson 95% intervals. Full tables:
 `results/comparison_generated.md` and `results/<run>/tables.md`. Every LLM call is cached, so each run replays
 offline with identical results.
+
+**[Team: the Pipeline and Pipeline + verification rows, §5.2 and §5.4 come from the runs of 2026-11-25, made
+with the one-day extraction prompt. The prompt and IR schema now include days, so those cached answers no longer
+replay and the two runs must be repeated with the API key; then update these numbers. The oracle was re-run with
+the current code (2026-11-29) and its tables are identical. The pure-LLM and code-generation rows are unaffected,
+because their prompts did not change, and they still replay from the cache.]**
 
 ### 5.1 End to end
 
@@ -263,6 +340,30 @@ of optional places (an orienteering problem): above ~12 places Z3 often cannot p
 budget and the greedy fallback supplies a valid plan. This is why the benchmark stops at 12 places, as in the
 proposal.
 
+### 5.6 Multi-day trips and combined repairs
+
+These features are checked without an LLM, from gold forms and random problems, since the benchmark is one-day.
+
+- **Multi-day correctness.** On 80 random multi-day problems (2–5 places, 2–3 days, some places pinned to a
+  day), Z3 agrees with a brute-force reference solver that enumerates visit orders and day splits and shares no code
+  with the encoder: the same status, and the same optimum (most optional places, then lowest cost). Every plan from
+  either solver passes the independent checker. Two deliberately broken versions of the multi-day encoding were both
+  caught by these tests.
+- **Reasons.** Each two-conflict instance has exactly two minimal conflicts. On all 5, the reason given for "not
+  enough on its own" is exactly the other seeded conflict.
+- **Combined repairs.** All 5 two-conflict instances (inst_051–055) receive a repair that keeps every place, and
+  the 20 single-conflict instances receive none, since a single change already suffices. Each repair is checked from
+  the definition with ordinary solver calls, not through Z3's Pareto code: applied to the request, it gives a plan
+  the checker accepts; making it one step cheaper on any axis (undo a drop, or one S$, minute or day less on any
+  change) makes the request infeasible again; and no listed repair dominates another. The same checks pass on the
+  whole front of 30 random infeasible problems. Turning Pareto mode off makes these tests fail.
+- **Runtime.** The full diagnosis of a two-conflict instance, including the Pareto front, took a median of 0.25 s
+  (max 0.32 s). Multi-day planning is slower than one-day planning. On random 3-day problems (10 per row), the
+  median solve was 0.08 s with 4 places, 0.18 s with 6 and 3.9 s with 8 (max 11 s). The cost is again in
+  choosing and ordering the optional places; infeasible requests stayed under 0.3 s median.
+- **Not measured: extraction of multi-day requests.** No multi-day request has been sent to the LLM yet.
+  **[Team: add the multi-day held-out requests (§4.3) and report their extraction accuracy here.]**
+
 ## 6. Relation to Hao et al. (NAACL 2025)
 
 **Where we use their idea.** Hao et al.'s central idea is that an SMT solver acts as the *formal verification
@@ -287,14 +388,14 @@ places, and the third is measured directly:
 |---|---|---|
 | What the LLM writes | Formulation steps and Z3 Python code | A typed form (Pydantic IR) |
 | Encoding | Written by the LLM | Deterministic, unit-tested compiler |
-| Infeasible requests | LLM analyses the core and proposes fixes | Core minimised by deletion; Z3 Optimize computes the smallest change per member |
+| Infeasible requests | LLM analyses the core and proposes fixes | Core minimised by deletion; Z3 Optimize computes the smallest change per member, the conflict that remains, and the Pareto front of combined repairs |
 | Head-to-head | — | `codegen` method: the LLM writes the Z3 program for the same requests, same KB rows, same checker |
 
 The trade-off is **expressiveness vs. reliability of the encoding**: code generation can in principle express a
 constraint type our compiler does not know, while a typed IR turns encoding errors into deterministic, testable
-compiler bugs instead of stochastic LLM code errors. Their scope (multi-day, multi-city, an unseen international
-dataset) is far larger than ours, and our `codegen` method is a single-shot re-implementation with a simple
-prompt, not their system.
+compiler bugs instead of stochastic LLM code errors. Their scope (multi-city trips, an unseen international
+dataset) is far larger than ours, which is one city with trips of up to 7 days, and our `codegen` method is a
+single-shot, one-day re-implementation with a simple prompt, not their system.
 
 ## 7. Limitations and threats to validity
 
@@ -302,8 +403,14 @@ prompt, not their system.
   problem; that is why extraction accuracy is measured separately.
 - **Template-heavy benchmark text.** 33 of 55 requests keep generator phrasing; the held-out set is the check on
   this.
-- **Single day, single city, one opening window per place**, approximate KB values.
-- **Cores are minimal, not minimum**; relaxations are per member, not a global optimum over combinations.
+- **Single city, one opening window per place**, approximate KB values. Multi-day trips use the same hours, base and
+  opening hours every day, and one budget for the whole trip; a place cannot be split across days, and the plan
+  fills the first days first rather than balancing them.
+- **Multi-day support is checked by tests only.** The benchmark and the pure-LLM and code-generation methods are
+  one-day, and multi-day extraction has not been measured (§5.6).
+- **Cores are minimal, not minimum.** Single fixes are per member. Combined repairs are exact Pareto-optimal, but
+  only one repair is shown per cost vector (two equally good alternatives, such as dropping either of two
+  orderings, appear as one), at most 5 are shown, and they are offered only when no single change keeps every place.
 - **Optional-subset optimisation is not always proven optimal** above ~12–15 places within the time budget (plans
   stay valid).
 - **Models.** Extraction used `gemini-3.5-flash-lite`; the baseline and code-generation runs used
@@ -313,9 +420,10 @@ prompt, not their system.
 
 ## 8. Conclusions and future work
 
-**[Team: write after reading §5.]** Directions we did not build: MaxSMT soft preferences ("prefer museums"),
-enumerating alternative minimal cores (MARCO), self-consistency voting in extraction, multi-day trips, meal windows,
-and repair rounds for the code-generation method.
+**[Team: write after reading §5.]** Directions we did not build: MaxSMT soft preferences ("prefer museums") and
+priority levels for repairs ("never drop the zoo"), balancing places across days, several alternative plans,
+enumerating alternative minimal cores (MARCO), self-consistency voting in extraction, meal windows, multi-day
+versions of the baseline and code-generation methods, and repair rounds for the code-generation method.
 
 ## References
 
@@ -324,4 +432,7 @@ and repair rounds for the code-generation method.
 - L. de Moura, N. Bjørner. *Z3: An Efficient SMT Solver.* TACAS 2008.
 - J. Marques-Silva, M. Janota, A. Belov. *Minimal Sets over Monotone Predicates in Boolean Formulae.* CAV 2013
   (deletion-based MUS extraction).
+- D. Rayside, H.-C. Estler, D. Jackson. *The Guided Improvement Algorithm for Exact, General-Purpose, Many-Objective
+  Combinatorial Optimization.* MIT-CSAIL-TR-2009-033, 2009.
+- N. Bjørner, A.-D. Phan, L. Fleckenstein. *νZ — An Optimizing SMT Solver.* TACAS 2015.
 - E. B. Wilson. *Probable Inference, the Law of Succession, and Statistical Inference.* JASA 22 (1927).

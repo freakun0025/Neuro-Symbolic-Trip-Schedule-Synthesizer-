@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, create_model, field_validator, model_validator
 
+from nstrip.config import MAX_DAYS
 from nstrip.models import Model, NonNeg, to_minutes
 
 TimeStr = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
@@ -20,6 +21,7 @@ class ActivitySpec(Model):
     cost: NonNeg | None = None  # user override; None -> KB value
     earliest_start: TimeStr | None = None  # user window, "not before 3pm"
     latest_end: TimeStr | None = None  # user window, "done by 5pm"
+    day: Annotated[int, Field(ge=1)] | None = None  # "the zoo on day 2"; None = any day
 
     @model_validator(mode="after")
     def _window_order(self):
@@ -36,6 +38,7 @@ class PrecedenceSpec(Model):
 
 class TripRequestIR(Model):
     schema_version: Literal["1.0"] = "1.0"
+    days: Annotated[int, Field(ge=1, le=MAX_DAYS)] = 1  # day_start/day_end/duration_limit apply to EVERY day
     day_start: TimeStr | None = None
     day_end: TimeStr | None = None
     duration_limit_min: Annotated[int, Field(gt=0, le=1440)] | None = None  # "I have 4 hours" -> 240
@@ -65,6 +68,9 @@ class TripRequestIR(Model):
                 raise ValueError(f"precedence uses places that are not in activities: {sorted(missing)}")
         if self.day_start and self.day_end and to_minutes(self.day_start) >= to_minutes(self.day_end):
             raise ValueError("day_start must be before day_end")
+        for a in self.activities:
+            if a.day is not None and a.day > self.days:
+                raise ValueError(f"{a.location_id} is on day {a.day}, but the trip has only {self.days} day(s)")
         if self.return_to_start and self.start_location is None:
             raise ValueError("return_to_start needs a start_location")
         return self

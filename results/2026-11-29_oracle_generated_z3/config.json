@@ -1,0 +1,10 @@
+{
+ "run_id": "2026-11-29_oracle_generated_z3",
+ "method": "oracle",
+ "set": "generated",
+ "model": null,
+ "base_url": null,
+ "kb_version": "e5a5ae6",
+ "git_sha": "2d64951",
+ "instances": 55
+}

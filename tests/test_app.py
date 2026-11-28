@@ -6,6 +6,7 @@ import pytest
 
 from nstrip.app.gradio_app import (
     EXAMPLES,
+    apply_choice,
     apply_relaxation,
     build,
     constraints_html,
@@ -37,11 +38,11 @@ def test_every_offered_fix_applies_and_restoring_ones_make_it_feasible():
     for title in ("USS + Night", "Too much for 4 hours", "A long dinner", "Night Safari before"):
         r = solve(title)
         assert r.status == Status.UNSAT
+        single = len(r.diagnosis.relaxations)
         for _, n in fix_choices(r, KB):
-            fix = r.diagnosis.relaxations[n]
-            again = run_pipeline(None, KB, ir=apply_relaxation(r.ir, fix, r.problem.horizon_start, KB))
-            if fix.restores_feasibility:
-                assert again.status == Status.SAT, (title, fix)
+            again = run_pipeline(None, KB, ir=apply_choice(r, n, KB))
+            if n >= single or r.diagnosis.relaxations[n].restores_feasibility:  # combined repairs always do
+                assert again.status == Status.SAT, (title, n)
 
 
 def test_budget_fix_sets_the_exact_amount():

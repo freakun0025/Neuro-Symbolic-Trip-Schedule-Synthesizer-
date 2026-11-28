@@ -11,4 +11,5 @@ OPTIMISE_TIMEOUT_MS = 3_000  # choosing the best optional subset; on timeout a g
 STAGE2_RLIMIT = 4_000_000
 DEFAULT_DAY_START = 9 * 60  # 09:00, used when the request gives no start (logged in assumed_defaults)
 DEFAULT_DAY_END = 21 * 60  # 21:00, used when the request gives no end
+MAX_DAYS = 7  # longest trip the IR accepts
 MAX_RETRIES = 3  # extraction: first attempt + up to 3 retries with the validation error fed back

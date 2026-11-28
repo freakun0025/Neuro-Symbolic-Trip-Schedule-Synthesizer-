@@ -4,9 +4,11 @@ For a fixed order of visits, starting each visit as early as possible is optimal
 either a lower bound (previous end + travel, opening, user earliest, next showtime) or an upper bound that an
 earlier start can only help. So trying every subset and every order, each scheduled greedily, is complete.
 With a metric travel matrix, gaps between consecutive visits imply the gaps between all pairs.
+A multi-day plan is a visiting order cut into consecutive days (each day starts afresh from the base), so trying
+every order and every cut is complete too.
 """
 
-from itertools import combinations, permutations
+from itertools import combinations, combinations_with_replacement, permutations
 
 from nstrip.models.plan import Plan, Visit
 from nstrip.models.problem import ProblemInstance
@@ -34,6 +36,29 @@ def schedule(p: ProblemInstance, order: tuple[str, ...]) -> list[Visit] | None:
     return out
 
 
+def _cuts(order: tuple[str, ...], days: int):
+    """Every way to cut a visiting order into `days` consecutive, possibly empty, groups."""
+    for cuts in combinations_with_replacement(range(len(order) + 1), days - 1):
+        bounds = (0, *cuts, len(order))
+        yield [order[bounds[k]:bounds[k + 1]] for k in range(days)]
+
+
+def schedule_days(p: ProblemInstance, order: tuple[str, ...]) -> list[Visit] | None:
+    acts = {a.id: a for a in p.activities}
+    for groups in _cuts(order, p.days):
+        if any(acts[i].day not in (None, k + 1) for k, g in enumerate(groups) for i in g):
+            continue
+        out: list[Visit] = []
+        for k, g in enumerate(groups):
+            today = schedule(p, g)
+            if today is None:
+                break
+            out += [v.model_copy(update={"day": k + 1}) for v in today]
+        else:
+            return out
+    return None
+
+
 def best_plan(p: ProblemInstance) -> Plan | None:
     """None if infeasible; otherwise a plan with the most optional places, then the lowest cost (the same
     lexicographic objective as the Z3 optimiser)."""
@@ -51,7 +76,7 @@ def best_plan(p: ProblemInstance) -> Plan | None:
                 pos = {i: n for n, i in enumerate(order)}
                 if any(a in pos and b in pos and pos[a] > pos[b] for a, b in p.precedences):
                     continue
-                visits = schedule(p, order)
+                visits = schedule_days(p, order)
                 if visits is not None:
                     best = (k, total, visits)
                     break

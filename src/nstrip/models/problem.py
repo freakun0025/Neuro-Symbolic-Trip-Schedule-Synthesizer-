@@ -18,11 +18,13 @@ class Activity(Model):
     showtimes: list[Minute] = []  # KB only; [] = no fixed start times
     user_earliest: Minute | None = None
     user_latest: Minute | None = None
+    day: Annotated[int, Field(ge=1)] | None = None  # pinned day (1-based); None = any day
 
 
 class ProblemInstance(Model):
-    horizon_start: Minute  # H0
-    horizon_end: Minute  # H1
+    horizon_start: Minute  # H0, every day
+    horizon_end: Minute  # H1, every day
+    days: Annotated[int, Field(ge=1)] = 1
     budget: NonNeg | None = None  # B; None = no budget constraint
     start_location: str | None = None
     return_to_start: bool = False
@@ -45,6 +47,9 @@ class ProblemInstance(Model):
             for j in places:
                 if i != j and j not in self.transit.get(i, {}):
                     raise ValueError(f"transit time {i} -> {j} missing")
+        for a in self.activities:
+            if a.day is not None and a.day > self.days:
+                raise ValueError(f"{a.id} is pinned to day {a.day} of a {self.days}-day trip")
         if self.return_to_start and not self.start_location:
             raise ValueError("return_to_start needs a start_location")
         return self

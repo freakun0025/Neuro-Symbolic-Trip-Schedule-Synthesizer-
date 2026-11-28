@@ -16,14 +16,14 @@ from pathlib import Path
 import gradio as gr
 from pydantic import ValidationError
 
-from nstrip.explain.templates import describe, describe_fix, money
+from nstrip.explain.templates import describe, describe_fix, describe_repair, money
 from nstrip.extract.extractor import ir_model, short_errors
 from nstrip.extract.llm_client import make_client
 from nstrip.kb.loader import KB, load_kb
 from nstrip.models import to_hhmm
 from nstrip.models.constraints import parse_cid
 from nstrip.models.ir import TripRequestIR
-from nstrip.models.plan import PipelineResult, Relaxation, Status
+from nstrip.models.plan import Change, PipelineResult, Relaxation, Status
 from nstrip.pipeline import run_pipeline
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "data" / "examples" / "demo_requests.json"
@@ -237,6 +237,7 @@ footer { display: none !important; }
 .ns-fixes li .ok { color: var(--ns-sat); font-weight: 600; font-size: 13px; white-space: nowrap; }
 .ns-fixes li .no { color: var(--ns-ink-3); font-size: 13px; white-space: nowrap; }
 .ns-fixes li > span:first-child { flex: 1; }
+.ns-fixes li .ns-why { display: block; margin-top: 4px; color: var(--ns-ink-3); font-size: 13px; }
 .ns-msg { font-size: 16px; max-width: 70ch; margin: 0; }
 .ns-msg + pre { margin-top: 12px; font-size: 12.5px; white-space: pre-wrap; border: 1px solid var(--ns-rule-strong);
   background:#fff; padding: 12px; }
@@ -316,8 +317,9 @@ def verdict_html(r: PipelineResult | None, kb: KB) -> str:
         n = len(plan.visits)
         spend = money(plan.total_cost, kb.currency) + (f" of {money(p.budget, kb.currency)}" if p.budget is not None
                                                        else "")
-        lines.append(f"{n} visit{'s' * (n != 1)} · {to_hhmm(plan.visits[0].start)}–{to_hhmm(plan.visits[-1].end)}"
-                     f" · {spend}")
+        when = (f"{len({v.day for v in plan.visits})} of {p.days} days" if p.days > 1
+                else f"{to_hhmm(plan.visits[0].start)}–{to_hhmm(plan.visits[-1].end)}")
+        lines.append(f"{n} visit{'s' * (n != 1)} · {when} · {spend}")
         proof = [("Z3", "sat", "sat"), ("Independent checker", "0 violations", "sat"),
                  ("Optimisation", "proven optimal" if plan.optimal else "valid, not proven optimal", "")]
     elif r.status == Status.UNSAT:
@@ -341,8 +343,21 @@ def verdict_html(r: PipelineResult | None, kb: KB) -> str:
 
 
 def timeline_html(r: PipelineResult, kb: KB) -> str:
+    """One time-space chart per day (a single chart for a one-day trip)."""
+    p, visits = r.problem, r.plan.visits
+    if p.days == 1:
+        return _day_chart(p, visits, kb, legend=True)
+    out = []
+    for day in range(1, p.days + 1):
+        today = [v for v in visits if v.day == day]
+        out.append(f'<h3 class="ns-head">Day {day}</h3>'
+                   + (_day_chart(p, today, kb, legend=day == p.days) if today else
+                      '<p class="ns-blank">Nothing scheduled.</p>'))
+    return "".join(out)
+
+
+def _day_chart(p, visits: list, kb: KB, legend: bool) -> str:
     """Time-space chart: one row per stop in visiting order, travel drawn as the diagonal between rows."""
-    p, plan = r.problem, r.plan
     acts = {a.id: a for a in p.activities}
     h0, h1 = p.horizon_start, p.horizon_end
     span = max(1, h1 - h0)
@@ -357,7 +372,7 @@ def timeline_html(r: PipelineResult, kb: KB) -> str:
     rows: list[dict] = []
     if p.start_location:
         rows.append({"kind": "start", "id": p.start_location})
-    rows += [{"kind": "visit", "v": v} for v in plan.visits]
+    rows += [{"kind": "visit", "v": v} for v in visits]
     if p.return_to_start and p.start_location:
         rows.append({"kind": "return", "id": p.start_location})
     height = len(rows) * ROW_H
@@ -369,7 +384,7 @@ def timeline_html(r: PipelineResult, kb: KB) -> str:
     segs, labels = [], []
     first = 1 if p.start_location else 0
     prev_id, prev_end = (p.start_location, None) if p.start_location else (None, None)
-    for k, v in enumerate(plan.visits):
+    for k, v in enumerate(visits):
         i = first + k
         if prev_id is not None:
             t = p.travel(prev_id, v.location_id)
@@ -383,8 +398,8 @@ def timeline_html(r: PipelineResult, kb: KB) -> str:
                 segs.append(f'<line x1="{x(arrive):.3f}%" y1="{y(i)}" x2="{x(v.start):.3f}%" y2="{y(i)}" '
                             'stroke="#646c78" stroke-width="1.5" stroke-dasharray="4 4"/>')
         prev_id, prev_end = v.location_id, v.end
-    if p.return_to_start and p.start_location and plan.visits:
-        last = plan.visits[-1]
+    if p.return_to_start and p.start_location and visits:
+        last = visits[-1]
         t = p.travel(last.location_id, p.start_location)
         segs.append(f'<line x1="{x(last.end):.3f}%" y1="{y(len(rows) - 2)}" x2="{x(last.end + t):.3f}%" '
                     f'y2="{y(len(rows) - 1)}" stroke="#1c1f24" stroke-width="1.5"/>')
@@ -421,7 +436,7 @@ def timeline_html(r: PipelineResult, kb: KB) -> str:
                        f'</div><div class="ns-lane">{lane}<div class="{cls}" style="left:{left:.3f}%;width:{width:.3f}%">'
                        f'<span>{to_hhmm(v.start)}–{to_hhmm(v.end)}</span></div></div></div>')
         else:
-            v = plan.visits[0] if row["kind"] == "start" else plan.visits[-1]
+            v = visits[0] if row["kind"] == "start" else visits[-1]
             t = p.travel(row["id"], v.location_id)
             label, at = ("Leave", v.start - t) if row["kind"] == "start" else ("Back", v.end + t)
             out.append(f'<div class="ns-row"><div class="ns-name"><b>{esc(place_name(row["id"]))}</b>'
@@ -447,7 +462,7 @@ def timeline_html(r: PipelineResult, kb: KB) -> str:
     return (f'<div class="ns-chart"><div class="ns-axis">{axis}</div>'
             f'<div class="ns-body" style="height:{height}px"><div class="ns-grid">{grid}</div>'
             f'<svg class="ns-route" aria-hidden="true">{"".join(segs)}</svg>{"".join(out)}{tt}</div>'
-            f'{key}</div>')
+            f'{key if legend else ""}</div>')
 
 
 def conflict_html(r: PipelineResult, kb: KB) -> str:
@@ -468,9 +483,19 @@ def conflict_html(r: PipelineResult, kb: KB) -> str:
                                                                 "")
         state = ('<span class="ok">restores feasibility</span>' if x.restores_feasibility
                  else '<span class="no">not enough on its own</span>')
-        fixes.append(f"<li><span>{esc(text[:1].upper() + text[1:])}</span>{state}</li>")
+        why = ("".join(f"<br>· {esc(describe(c, r.problem, kb.currency))}" for c in x.blocked_by))
+        why = f'<small class="ns-why">Another conflict would still remain:{why}</small>' if why else ""
+        fixes.append(f"<li><span>{esc(text[:1].upper() + text[1:])}{why}</span>{state}</li>")
     fix_block = (f'<div class="ns-fixes"><h3 class="ns-head">Smallest changes, each re-solved on the full problem'
                  f'</h3><ul>{"".join(fixes)}</ul></div>' if fixes else "")
+    combos = [f'<li><span>{esc(describe_repair(x, r.problem, kb.currency).capitalize())}</span>'
+              '<span class="ok">fixes every conflict</span></li>' for x in d.repairs]
+    if combos:
+        more = ("" if d.repairs_complete else
+                '<p class="ns-meta">This list may be incomplete: more combinations exist, or the solver ran out '
+                'of time.</p>')
+        fix_block += ('<div class="ns-fixes"><h3 class="ns-head">Combined changes, Pareto-optimal over money, time, '
+                      f'days and dropped requirements</h3><ul>{"".join(combos)}</ul>{more}</div>')
     return (f'<p class="ns-lede">{esc(lede)}</p><ol class="ns-core">{"".join(items)}</ol>'
             f'<p class="ns-meta">Z3 returned {d.raw_core_size} labelled constraints; deletion reduced them to '
             f'{len(d.core)} in {d.solver_calls} solver calls.</p>{fix_block}')
@@ -524,7 +549,7 @@ def notes_md(r: PipelineResult) -> str:
     return "  \n".join(out) or "_Nothing assumed._"
 
 
-def apply_relaxation(ir: TripRequestIR, r: Relaxation, horizon_start: int, kb: KB) -> TripRequestIR:
+def apply_relaxation(ir: TripRequestIR, r: Relaxation | Change, horizon_start: int, kb: KB) -> TripRequestIR:
     """Turn a suggested fix into an edited IR (FR-19)."""
     data = ir.model_dump()
     _, ids = parse_cid(r.cid)
@@ -539,6 +564,10 @@ def apply_relaxation(ir: TripRequestIR, r: Relaxation, horizon_start: int, kb: K
         act[key] = to_hhmm(min(r.new_value, 1439))
     elif r.action == "drop_must_visit":
         act["must_visit"] = False
+    elif r.action == "add_days":
+        data["days"] = r.new_value
+    elif r.action == "drop_day":
+        act["day"] = None
     else:
         data["precedences"] = [p for p in data["precedences"] if (p["before"], p["after"]) != ids]
     return ir_model(tuple(kb.ids)).model_validate(data)
@@ -553,7 +582,19 @@ def fix_choices(r: PipelineResult, kb: KB) -> list[tuple[str, int]]:
         return []
     usable = [(n, x) for n, x in enumerate(r.diagnosis.relaxations)
               if x.new_value is not None or x.action.startswith("drop")]
-    return [(describe_fix(x, r.problem, kb.currency), n) for n, x in usable]
+    single = len(r.diagnosis.relaxations)  # combined repairs are numbered after the single fixes
+    return [(describe_fix(x, r.problem, kb.currency), n) for n, x in usable] + [
+        (describe_repair(x, r.problem, kb.currency), single + n) for n, x in enumerate(r.diagnosis.repairs)]
+
+
+def apply_choice(r: PipelineResult, choice: int, kb: KB) -> TripRequestIR:
+    """Apply fix number `choice` from fix_choices: one single fix, or every change of a combined repair."""
+    d = r.diagnosis
+    changes = [d.relaxations[choice]] if choice < len(d.relaxations) else d.repairs[choice - len(d.relaxations)].changes
+    ir = r.ir
+    for c in changes:
+        ir = apply_relaxation(ir, c, r.problem.horizon_start, kb)
+    return ir
 
 
 # ---------------------------------------------------------------- app
@@ -604,7 +645,7 @@ def build(kb: KB | None = None) -> gr.Blocks:
     def on_apply(choice, last: PipelineResult | None):
         if last is None or choice is None or last.ir is None:
             raise gr.Error("Nothing to apply.")
-        ir = apply_relaxation(last.ir, last.diagnosis.relaxations[choice], last.problem.horizon_start, kb)
+        ir = apply_choice(last, choice, kb)
         return outputs(run_pipeline(None, kb, ir=ir))
 
     with gr.Blocks(title="Trip Synthesizer · Singapore") as demo:

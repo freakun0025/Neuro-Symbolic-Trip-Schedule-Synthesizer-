@@ -26,9 +26,10 @@ def _plan(enc: Encoding, m: z3.ModelRef, optimal: bool) -> Plan:
     for a in enc.problem.activities:
         if z3.is_true(m.eval(enc.X[a.id], model_completion=True)):
             start = m.eval(enc.S[a.id], model_completion=True).as_long()
-            visits.append(Visit(location_id=a.id, start=start, end=start + a.duration))
+            day = m.eval(enc.D[a.id], model_completion=True).as_long() + 1 if enc.D else 1
+            visits.append(Visit(location_id=a.id, start=start, end=start + a.duration, day=day))
     cost = {a.id: a.cost for a in enc.problem.activities}
-    return Plan(visits=sorted(visits, key=lambda v: v.start),
+    return Plan(visits=sorted(visits, key=lambda v: (v.day, v.start)),
                 total_cost=sum(cost[v.location_id] for v in visits), optimal=optimal)
 
 
@@ -51,6 +52,8 @@ def optimise_plan(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> Plan:
        Stage 2's budget is Z3's work counter (STAGE2_RLIMIT), not the clock: on a wall-clock budget a busy
        machine made the free-order search time out and silently return a different plan. The clock
        (SOLVER_TIMEOUT_MS) stays only as a safety cap.
+       On a multi-day trip "early" means time since the start of the trip, so stage 2 fills the first days
+       first (a balanced spread over the days is not an objective).
     """
     acts = enc.problem.activities
     o = _optimizer(enc, timeout_ms)
@@ -63,6 +66,7 @@ def optimise_plan(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> Plan:
     fixed = [enc.X[a.id] == m.eval(enc.X[a.id], model_completion=True) for a in acts]
     order = [pij == m.eval(pij, model_completion=True) for (i, j), pij in enc.P.items()
              if i in chosen and j in chosen]
+    order += [enc.D[i] == m.eval(enc.D[i], model_completion=True) for i in chosen if enc.D]  # and its days
     # Free order only for small plans: it is a routing search (fast up to ~8 places, seconds beyond). The switch
     # depends on the count, not on time, so the result stays deterministic; larger plans compact stage 1's order.
     tries = ([], order) if len(chosen) <= FREE_ORDER_MAX else (order,)
@@ -70,9 +74,9 @@ def optimise_plan(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> Plan:
         o2 = _optimizer(enc, SOLVER_TIMEOUT_MS)
         o2.set("rlimit", STAGE2_RLIMIT)
         o2.add(fixed + extra)
-        o2.minimize(sum((enc.S[i] for i in chosen), z3.IntVal(0)))
+        o2.minimize(sum((enc.when(i) for i in chosen), z3.IntVal(0)))
         for i in chosen:
-            o2.minimize(enc.S[i])
+            o2.minimize(enc.when(i))
         if o2.check() == z3.sat:
             return _plan(enc, o2.model(), optimal=optimal)
     return _plan(enc, m, optimal=optimal)  # stage 2 only moves start times; stage 1's choice is kept

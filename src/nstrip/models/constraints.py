@@ -13,10 +13,14 @@ class ConstraintKind(StrEnum):
     WINDOW = "window"
     MUST_VISIT = "must_visit"
     PRECEDENCE = "precedence"
+    DAY_START = "day_start"  # only in Relaxation.blocked_by: the start half of a day whose end was relaxed
+    DAYS = "days"  # multi-day trips: every visit falls within the trip's days
+    DAY = "day"  # multi-day trips: a place pinned to a given day
 
 
 RELAXABLE = frozenset({ConstraintKind.BUDGET, ConstraintKind.HORIZON, ConstraintKind.WINDOW,
-                       ConstraintKind.MUST_VISIT, ConstraintKind.PRECEDENCE})  # OPENING, SHOWTIME are world facts
+                       ConstraintKind.MUST_VISIT, ConstraintKind.PRECEDENCE, ConstraintKind.DAYS,
+                       ConstraintKind.DAY})  # OPENING, SHOWTIME are world facts
 
 
 def cid(kind: ConstraintKind, *ids: str) -> str:
@@ -42,4 +46,7 @@ def canonical_tuples(p: ProblemInstance) -> set[tuple]:
         if a.user_earliest is not None or a.user_latest is not None:
             t.add(("window", a.id, a.user_earliest, a.user_latest))
     t |= {("precedence", a, b) for a, b in p.precedences}
+    if p.days > 1:  # multi-day facts only; single-day tuples are exactly as before
+        t.add(("days", p.days))
+    t |= {("day", a.id, a.day) for a in p.activities if a.day is not None}
     return t

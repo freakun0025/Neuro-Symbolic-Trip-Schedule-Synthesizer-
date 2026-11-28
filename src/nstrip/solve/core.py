@@ -21,7 +21,14 @@ def minimise_core(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> tuple[l
     if s.check(*lit.values()) != z3.unsat:
         raise ValueError("minimise_core needs an UNSAT encoding")
     core = [c.decl().name() for c in s.unsat_core()]
-    raw_size, minimal, calls = len(core), True, 1
+    shrunk, minimal, calls = shrink(s, lit, core)
+    return shrunk, len(core), minimal, calls + 1
+
+
+def shrink(s: z3.Solver, lit: dict[str, z3.BoolRef], core: list[str]) -> tuple[list[str], bool, int]:
+    """The deletion loop: an UNSAT `core` (names of assumption literals in `lit`, checked on solver `s`) ->
+    (minimal core, is_minimal, solver calls)."""
+    minimal, calls = True, 0
     for c in list(core):
         if c not in core:  # already removed by an earlier shrink
             continue
@@ -33,4 +40,4 @@ def minimise_core(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> tuple[l
             core = [x for x in rest if x in shrunk]
         elif r == z3.unknown:
             minimal = False
-    return core, raw_size, minimal, calls
+    return core, minimal, calls

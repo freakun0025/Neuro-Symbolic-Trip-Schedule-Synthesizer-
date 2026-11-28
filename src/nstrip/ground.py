@@ -1,6 +1,7 @@
 """Grounding (ARCHITECTURE §4.2): validated IR + KB -> ProblemInstance. Deterministic; the LLM never fills facts.
 
-Horizon rules (every default is logged in assumed_defaults and shown to the user):
+Horizon rules, applied to every day of a multi-day trip (every default is logged in assumed_defaults and shown
+to the user):
 - start = day_start; else day_end - duration_limit if both of those are given; else 09:00.
 - end = the earlier of day_end and start + duration_limit; else 21:00 (or midnight if the day starts later).
 """
@@ -43,7 +44,7 @@ def ground(ir: TripRequestIR, kb: KB, source: str = "extracted") -> ProblemInsta
             cost=place.cost if spec.cost is None else spec.cost,
             open=place.open, close=place.close, showtimes=place.showtimes,
             user_earliest=to_minutes(spec.earliest_start) if spec.earliest_start else None,
-            user_latest=to_minutes(spec.latest_end) if spec.latest_end else None,
+            user_latest=to_minutes(spec.latest_end) if spec.latest_end else None, day=spec.day,
         ))
 
     ids = [a.id for a in acts]
@@ -53,7 +54,7 @@ def ground(ir: TripRequestIR, kb: KB, source: str = "extracted") -> ProblemInsta
         if ir.start_location not in ids:
             ids.append(ir.start_location)
     return ProblemInstance(
-        horizon_start=start, horizon_end=end, budget=ir.budget,
+        horizon_start=start, horizon_end=end, days=ir.days, budget=ir.budget,
         start_location=ir.start_location, return_to_start=ir.return_to_start,
         activities=acts, precedences=[(p.before, p.after) for p in ir.precedences],
         transit={a: {b: kb.transit[a][b] for b in ids} for a in ids},

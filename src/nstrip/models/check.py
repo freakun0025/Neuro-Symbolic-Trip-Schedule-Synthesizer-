@@ -5,7 +5,8 @@ from typing import Literal
 from nstrip.models import Model
 
 ViolationKind = Literal["unknown_location", "duplicate", "duration_mismatch", "overlap_or_transit", "horizon",
-                        "opening", "showtime", "window", "budget", "missing_must_visit", "precedence"]
+                        "opening", "showtime", "window", "budget", "missing_must_visit", "precedence",
+                        "day"]
 
 
 class Violation(Model):
