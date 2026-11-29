@@ -48,5 +48,8 @@ def canonical_tuples(p: ProblemInstance) -> set[tuple]:
     t |= {("precedence", a, b) for a, b in p.precedences}
     if p.days > 1:  # multi-day facts only; single-day tuples are exactly as before
         t.add(("days", p.days))
-    t |= {("day", a.id, a.day) for a in p.activities if a.day is not None}
+        # A pin is a fact only when there is a choice of day. On a one-day trip "day 1" says nothing that the
+        # trip's length has not already said, so counting it would mark a correct extraction wrong for being
+        # explicit.
+        t |= {("day", a.id, a.day) for a in p.activities if a.day is not None}
     return t

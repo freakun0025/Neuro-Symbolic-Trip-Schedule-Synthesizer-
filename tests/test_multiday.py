@@ -164,6 +164,11 @@ def test_grounding_and_scoring_carry_days(tiny_kb):
     assert {("days", 2), ("day", "museum", 2)} <= canonical_tuples(p)
     one = ground(TripRequestIR(activities=[ActivitySpec(location_id="museum", must_visit=True)]), tiny_kb, "gold")
     assert not any(t[0] in ("days", "day") for t in canonical_tuples(one))  # single-day scoring unchanged
+    # A model that spells out "day 1" of a one-day trip is right, not wrong: scoring must not count the pin,
+    # or being explicit costs precision. Two benchmark instances did exactly this.
+    spelt_out = ground(TripRequestIR(days=1, activities=[ActivitySpec(location_id="museum", must_visit=True,
+                                                                      day=1)]), tiny_kb, "gold")
+    assert canonical_tuples(spelt_out) == canonical_tuples(one)
 
 
 def test_app_applies_the_multiday_fixes(tiny_kb):
