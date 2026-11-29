@@ -41,6 +41,21 @@ def _optimizer(enc: Encoding, timeout_ms: int) -> z3.Optimize:
     return o
 
 
+def _proved(o2: z3.Optimize, primary: z3.OptimizeObjective) -> bool:
+    """Did stage 2 reach a model that is optimal for `primary` (earliest overall)? "sat" says yes. So does running
+    out of budget *after* Z3 has squeezed that objective to a point (lower == upper): the model in hand attains the
+    optimum, so discarding it for stage 1's order moves places to later days for nothing. A multi-day trip is where
+    this bites -- the day variables widen the search, so the proposal's three places over three days prove the
+    optimum just past STAGE2_RLIMIT and stop with the tie-breaks unfinished.
+    Unfinished tie-breaks cost no determinism: the budget is Z3's work counter, which stops at the same point on
+    every run, not the clock. They only make the plan canonical, and a canonical plan is not worth a worse one.
+    """
+    r = o2.check()
+    if r == z3.sat:
+        return True
+    return r == z3.unknown and o2.lower(primary).eq(o2.upper(primary))
+
+
 def optimise_plan(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> Plan:
     """Two stages. Call only on a feasible encoding.
     1. Lexicographic: most optional places, then lowest cost. This decides *what* to visit.
@@ -74,10 +89,10 @@ def optimise_plan(enc: Encoding, timeout_ms: int = SOLVER_TIMEOUT_MS) -> Plan:
         o2 = _optimizer(enc, SOLVER_TIMEOUT_MS)
         o2.set("rlimit", STAGE2_RLIMIT)
         o2.add(fixed + extra)
-        o2.minimize(sum((enc.when(i) for i in chosen), z3.IntVal(0)))
+        earliest = o2.minimize(sum((enc.when(i) for i in chosen), z3.IntVal(0)))
         for i in chosen:
-            o2.minimize(enc.when(i))
-        if o2.check() == z3.sat:
+            o2.minimize(enc.when(i))  # tie-breaks, so equal-cost plans come out the same way round
+        if _proved(o2, earliest):
             return _plan(enc, o2.model(), optimal=optimal)
     return _plan(enc, m, optimal=optimal)  # stage 2 only moves start times; stage 1's choice is kept
 
