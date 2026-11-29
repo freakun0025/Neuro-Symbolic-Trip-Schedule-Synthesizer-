@@ -19,9 +19,8 @@ request ─► LLM fills a typed form (Pydantic IR, place = enum of KB ids, retr
 The LLM never plans, never decides feasibility and never proposes fixes. The only place an LLM writes Z3 code
 is `nstrip/ablation/codegen.py`, an evaluation-only comparison with Hao et al. (NAACL 2025).
 
-Specs: [context/PRD.md](context/PRD.md) (what), [context/ARCHITECTURE.md](context/ARCHITECTURE.md) (how),
-[context/DATA_MODEL_AND_SCAFFOLDING.md](context/DATA_MODEL_AND_SCAFFOLDING.md) (models, folders),
-[context/RISKS.md](context/RISKS.md) (pitfalls, viva questions), [context/AGENTS.md](context/AGENTS.md) (rules).
+Slides: [docs/slides.pdf](docs/slides.pdf) (problem, approach, dataset, models, results; LaTeX source alongside).
+Proposal: [docs/AID851_Project_Proposal.pdf](docs/AID851_Project_Proposal.pdf).
 
 ## Quickstart
 
@@ -55,10 +54,10 @@ uv run nstrip-stress                                          # solver scaling, 
 Each run writes `results/<run_id>/records.jsonl`, `summary.csv` and `tables.md`; every LLM call is in
 `data/cache/llm/`, so `NSTRIP_MODE=cache` replays a run offline with identical results.
 
-Models used (2026-11-25): extraction `gemini-3.5-flash-lite` (Gemini's OpenAI-compatible endpoint); baseline and
-codegen `openai/gpt-oss-120b` (Groq) and, for a same-model comparison, the extraction model; paraphrases
-`gemini-3.1-flash-lite`. The proposal named gpt-4o-mini / GPT-4o; these were the strongest free-tier models
-available (see `context/ARCHITECTURE.md` D26).
+Models used: extraction `gemini-3.5-flash-lite` (Gemini's OpenAI-compatible endpoint); pure-LLM baseline
+`openai/gpt-oss-120b` (Groq) and, for a same-model comparison, the extraction model; codegen the extraction model;
+paraphrases `gemini-3.1-flash-lite`. The proposal named gpt-4o-mini / GPT-4o; these were the strongest free-tier
+models available.
 
 **Results on the 55 generated instances:** see [results/comparison_generated.md](results/comparison_generated.md)
 for every method with Wilson 95% intervals.

@@ -10,3 +10,17 @@ results/*/scratch/
 
 # design-review scratch (screenshots, decision-page logs)
 .impeccable/
+
+# planning notes and the long-form report draft: kept locally, not published
+DESIGN.md
+PRODUCT.md
+context/
+report/
+
+# LaTeX build files (compile docs/slides.tex)
+docs/*.aux
+docs/*.log
+docs/*.nav
+docs/*.out
+docs/*.snm
+docs/*.toc

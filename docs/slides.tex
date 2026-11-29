@@ -1,0 +1,303 @@
+% AID 851 course project: Planning trips with an LLM and the Z3 solver.
+% Beamer deck (Madrid theme, whale colours). Compile from docs/: pdflatex slides.tex
+% Every number here was checked against results/ and the code on 29 Nov 2026 (see the audit notes at the end).
+\documentclass[10pt,aspectratio=169]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{whale}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows,positioning,calc}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+
+% ---------------- Diagram styles (as in reference.tex) ----------------
+\tikzset{
+  bx/.style   ={draw=blue!55, fill=blue!8, rounded corners=2pt,
+                minimum height=1.5cm, text width=2.28cm, align=center, font=\scriptsize},
+  hi/.style   ={draw=orange!75!black, fill=orange!22, rounded corners=2pt,
+                minimum height=1.5cm, text width=2.28cm, align=center, font=\scriptsize},
+  out/.style  ={draw=#1!60!black, fill=#1!6, rounded corners=2pt, align=left, text width=6.35cm, font=\scriptsize},
+  ar/.style   ={->, >=latex, draw=gray!70, thick},
+  lbl/.style  ={font=\tiny\itshape, text=gray!60!black}
+}
+
+\setbeamertemplate{navigation symbols}{}
+\newcommand{\good}[1]{\textcolor{green!45!black}{#1}}
+\newcommand{\bad}[1]{\textcolor{red!70!black}{#1}}
+
+\title[Trip Planning with an LLM and Z3]{Planning Trips with an LLM and the Z3 Solver}
+\subtitle{A neuro-symbolic trip and schedule synthesizer}
+\author[Antala, Mittal, Parsania, Borah]{Aaryan Rajesh Antala \quad Kunal Mittal \\[0.2em]
+          Parsania Ramya Parulbhai \quad Prakrititz Borah}
+\institute[IIIT Bangalore]{AID 851: Introduction to Machine Reasoning \quad IIIT Bangalore}
+\date{November 2026}
+
+\begin{document}
+
+% ------------------------------------------------------------------------------------------- title
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 1
+\begin{frame}{1. Problem definition}
+\begin{columns}[T]
+\begin{column}{0.47\textwidth}
+\textbf{Input:} a trip request in plain English for Singapore: daily hours, budget,
+places that are a must or optional, visit order, time windows, number of days.
+
+\medskip
+\textbf{Output:} a timetable that satisfies \emph{every} constraint, confirmed by an
+independent checker, or, if none exists, the requirements that clash and the smallest change that fixes them.
+
+\medskip
+\textbf{Constraints:} budget, opening hours, fixed showtimes, travel time,
+time windows, visit order, must vs.\ optional, trip days.
+\end{column}
+\begin{column}{0.49\textwidth}
+\textbf{Why not let an LLM plan?} On our 55-request benchmark:
+\begin{itemize}
+  \item \textbf{gpt-oss-120b alone}: right on 50/55, but \bad{3 of its 30 timetables broke a rule}:
+        a show at a time it does not run, a wrong duration, a visit past the end of the day.
+  \item \textbf{gemini-3.5-flash-lite alone}: called \bad{50/55 requests impossible}, often with an invented
+        reason: ``the total cost \dots\ exceeds the budget of S\$101'', when the valid plan costs S\$95.
+\end{itemize}
+\medskip
+Wrong answers came in the same confident format as right ones, so the user cannot tell them apart.
+\end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 2
+\begin{frame}{2. Approach \hfill \small\textit{the LLM fills a typed form, Z3 does the reasoning}}
+\centering
+\begin{tikzpicture}[node distance=0.32cm]
+  \node[bx] (req) {\textbf{Request}\\[1pt]\emph{``10am to 9pm, S\$150. Universal Studios, then Wings of Time.''}};
+  \node[hi, right=of req] (ext) {\textbf{1. LLM extraction}\\[1pt]Fills a typed form; places must be 1 of 39 known ids; invalid output is retried ($\le$3).};
+  \node[bx, right=of ext] (gnd) {\textbf{2. Grounding}\\[1pt]Prices, durations, hours, showtimes, travel times from the knowledge base.};
+  \node[bx, right=of gnd] (cmp) {\textbf{3. Compiler}\\[1pt]Linear integer arithmetic + Booleans; one named switch per requirement.};
+  \node[bx, right=of cmp] (z3) {\textbf{4. Z3}\\[1pt]CDCL(T) search: a model if a plan exists, an unsat core if not.};
+  \foreach \a/\b in {req/ext, ext/gnd, gnd/cmp, cmp/z3} \draw[ar] (\a) -- (\b);
+  \node[out=green, below=0.75cm of req.south west, anchor=north west] (sat)
+    {\textbf{\good{sat: a plan exists}}\\
+     Optimise: most optional places $\rightarrow$ lowest cost $\rightarrow$ earliest starts.\\
+     A separate checker (no Z3) re-checks every rule, then the timetable is shown.};
+  \node[out=red, below=0.75cm of z3.south east, anchor=north east] (unsat)
+    {\textbf{\bad{unsat: no plan exists}}\\
+     Deletion shrinks the core until every member is needed (minimal conflict).\\
+     Smallest fixes, each re-solved; Pareto front for combined fixes.\\
+     Template explanation; an LLM may reword it only if every number and name survives.};
+  \draw[ar] (z3.south) |- ++(0,-0.35) -| (sat.north);
+  \draw[ar] (z3.south) -- (unsat.north -| z3.south);
+\end{tikzpicture}
+
+\medskip
+\raggedright\small
+\textbf{Step 1 is the only neural step.} Everything after the validated form is deterministic and covered
+by 596 offline tests. Multi-day trips add one day variable per place.
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 3
+\begin{frame}{3. Advantages and limitations we learned}
+\begin{columns}[T]
+\begin{column}{0.58\textwidth}
+\small
+\textbf{\good{Advantages}}
+\begin{itemize}\footnotesize
+  \item Plans satisfy the extracted constraints by construction; the checker found 0 violations in 30 plans.
+  \item Infeasible requests get the clashing requirements and the smallest fix (right).
+  \item A cheap extraction model suffices; cached runs replay offline.
+  \item Multi-day was added as constraints: Z3 matched brute force on 80 random multi-day problems.
+\end{itemize}
+\textbf{\bad{Limitations}}
+\begin{itemize}\footnotesize
+  \item The guarantee covers what was \emph{extracted}: a misread request gets a correct plan for the wrong problem.
+  \item Fixed rule vocabulary: ``somewhere quiet'' is shown to the user, not encoded.
+  \item Optimality proven in 4/5 cases at 12 places, 1/5 at 15 (3\,s budget); otherwise a labelled greedy plan.
+  \item Our own test data: 55 generated single-day requests; multi-day extraction checked on 12 requests; 18/39 places verified.
+\end{itemize}
+\end{column}
+\begin{column}{0.4\textwidth}
+\footnotesize
+\textbf{Example of an infeasible request}\\
+\emph{``9am to 11:55pm with S\$100. Universal Studios and the Night Safari are both must-dos.''}
+
+\smallskip
+\includegraphics[width=\linewidth]{img_uss.png}
+
+\smallskip
+S\$83 + S\$56 = S\$139 $>$ S\$100. Z3 names the 3 requirements that clash; each fix is re-solved on the full problem.
+\end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 4
+\begin{frame}{4. Dataset}
+\begin{columns}[T]
+\begin{column}{0.44\textwidth}
+\textbf{Knowledge base: 39 Singapore places}
+
+\smallskip
+{\footnotesize
+\begin{tabular}{@{}lr@{\qquad}lr@{}}
+\toprule
+Attractions & 13 & Museums & 5 \\
+Nature & 9 & Shows & 3 \\
+Food & 6 & Theme parks & 2 \\
+& & Shopping & 1 \\
+\bottomrule
+\end{tabular}}
+
+\medskip
+\footnotesize
+Each place: price (S\$), typical duration, opening hours, showtimes (3 shows), coordinates, source link.
+18 rows verified against official pages.
+Travel time = 10 min + distance at 25\,km/h; the loader checks the triangle inequality.
+\end{column}
+\begin{column}{0.53\textwidth}
+\textbf{Benchmark: 55 requests with known answers}
+
+\smallskip
+{\footnotesize
+\begin{tabular}{@{}lr@{}}
+\toprule
+Feasible (built around a witness timetable) & 30 \\
+Infeasible, one seeded conflict & 20 \\
+Infeasible, two seeded conflicts & 5 \\
+\bottomrule
+\end{tabular}}
+
+\medskip
+\footnotesize
+One-day requests with 3--12 places. Conflict types: budget, day length, time window,
+order vs.\ opening hours, order cycle, showtime clash. Labels come from the construction, not from Z3.
+22 requests reworded by a second LLM; a guard keeps every number and place name.
+
+\smallskip
+\emph{inst\_003: ``Hey, I'm planning a day out from 11:00 to 18:35 starting at Clarke Quay.
+My budget is S\$101 for the day. I really want to hit up Singapore Zoo first, then head over to
+Flower Dome and Cloud Forest\dots''}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 5
+\begin{frame}{5. Models}
+\footnotesize
+\begin{tabular}{@{}p{3.2cm}p{3.5cm}p{6.4cm}@{}}
+\toprule
+\textbf{Role} & \textbf{Model} & \textbf{What it does} \\
+\midrule
+Extraction (our pipeline) & \texttt{gemini-3.5-flash-lite} & Reads the request and fills the typed form. It never plans. \\[3pt]
+Pure-LLM planner (baseline) & \texttt{gpt-oss-120b} (Groq)\newline\texttt{gemini-3.5-flash-lite} & Gets the request and the knowledge-base rows; returns a timetable or ``infeasible''. \\[3pt]
+LLM writes the Z3 program (ablation) & \texttt{gemini-3.5-flash-lite} & After Hao et al.\ (NAACL 2025): writes a Z3 program for the same request; one attempt, run in a sandboxed subprocess. \\[3pt]
+Rewording the benchmark & \texttt{gemini-3.1-flash-lite} & Paraphrased 22 requests; a guard keeps every number and place name. \\
+\midrule
+\textbf{Reasoning} & \textbf{Z3 4.16 SMT solver} & CDCL(T) for feasibility and unsat cores, Optimize for plans and fixes, Pareto mode for combined repairs. \\
+\bottomrule
+\end{tabular}
+
+\vfill
+\small
+The proposal named the GPT-4o family; we used the strongest models on the free tiers we had.
+Every LLM call is cached, so each run replays offline with identical output.
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 6
+\begin{frame}{6. Results \hfill \small\textit{the pipeline answered all 55 requests correctly}}
+\footnotesize
+\centering
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Method} & \textbf{Correct} & \textbf{Plans breaking} & \textbf{Infeasible} & \textbf{Feasible called} \\
+ & \textbf{(of 55)} & \textbf{a rule} & \textbf{missed} & \textbf{impossible} \\
+\midrule
+\textbf{Pipeline (ours): flash-lite $\rightarrow$ Z3} & \good{\textbf{55}} & \good{\textbf{0 / 30}} & \good{\textbf{0 / 25}} & \good{\textbf{0}} \\
+Oracle: hand-written gold form $\rightarrow$ Z3 & 55 & 0 / 30 & 0 / 25 & 0 \\
+LLM alone: gpt-oss-120b & 50 & \bad{3 / 30} & \bad{2 / 25} & \bad{2} \\
+LLM writes Z3 code: flash-lite & 38 & \bad{3 / 22} & \bad{6 / 25}$^{*}$ & \bad{6} \\
+LLM alone: flash-lite & 29 & \bad{1 / 5} & 0 / 25 & \bad{25} \\
+\bottomrule
+\end{tabular}
+
+\medskip
+\raggedright
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\begin{itemize}
+  \item Correct = right feasible/infeasible verdict and, if feasible, a plan with no gold violation (independent checker). Pipeline: 55/55, Wilson 95\% CI 93--100\%.
+  \item Infeasible requests: precision and recall 25/25; the core equals the seeded conflict 20/20, all minimal.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{itemize}
+  \item Extraction exact on 53/55 requests; F1 1.00 over 1,450 constraint tuples.
+  \item 29/30 plans proven optimal (1 greedy fallback); median solve $\le$ 0.15\,s for 3--12 places; extraction 2.5\,s mean.
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vfill
+\scriptsize $^{*}$5 of the 6 are crashed programs; 8 of its 55 programs crashed in total.
+Pipeline re-run on 29 Nov 2026 with the final (multi-day) code; baselines run on 25 Nov 2026.
+\end{frame}
+
+% ------------------------------------------------------------------------------------------- 7
+\begin{frame}{7. Explaining the observations}
+\begin{columns}[T]
+\begin{column}{0.49\textwidth}
+\small
+\textbf{The pipeline matched the oracle.}
+\footnotesize Both extraction misses were reworded requests where an optional place sounded required
+(cable car, Maxwell). That only made the plan stricter, so it was still valid.
+
+\medskip
+\small
+\textbf{The 120B planner made bookkeeping errors.}
+\footnotesize Showtimes, durations, the end of the day: exactly the arithmetic Z3 checks exactly.
+It also ``found'' plans for 2 infeasible requests.
+
+\medskip
+\small
+\textbf{Generated Z3 code added new ways to fail.}
+\footnotesize 8 of 55 programs crashed and 6 feasible trips came back impossible. Our compiler is tested
+once, so an encoding bug is reproducible and fixed for every request.
+\end{column}
+\begin{column}{0.49\textwidth}
+\small
+\textbf{Flash-lite alone refused too often.}
+\footnotesize It called 50 of 55 requests infeasible, 25 of them wrongly, with invented reasons (the S\$101 example).
+Used only to fill the form, the \emph{same model} scored 55/55.
+
+\medskip
+\small
+\textbf{Why it is explainable.}
+\footnotesize A ``no'' is never bare: every requirement is a named switch, so Z3's minimal core tells the user
+\emph{which} of their own requirements clash, and each suggested fix is re-solved before it is shown.
+
+\medskip
+\begin{block}{Takeaway}
+\footnotesize LLMs are good at reading a request and poor at search and arithmetic.
+Splitting the work (LLM $\rightarrow$ typed form, solver $\rightarrow$ plan and proof) gave correct, checkable,
+explainable answers with a small model.
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+\end{document}
+
+% ------------------------------------------------------------------------------------------- audit notes
+% Checked on 29 Nov 2026 against the code and results/:
+%  results table      : derived from each run's records.jsonl (correct, violating, missed, false-impossible)
+%  codegen 6/25 missed: 1 answered SAT + 5 crashes; 8/55 crashed in total (5 infeasible, 3 feasible)
+%  gpt-oss violations : inst_018 showtime, inst_035 duration + horizon, inst_039 duration
+%  S$101 example      : inst_003 (feasible), flash-lite baseline error text; witness plan costs S$95
+%  extraction misses  : inst_007 cable_car, inst_021 maxwell, both paraphrased, gold optional -> extracted must
+%  USS example        : core {budget, must_visit x2}, fix "raise the budget from S$100 to S$139"
+%  scaling            : results/stress.md (12 places 4/5 optimal, 15 places 1/5)
+%  KB, benchmark      : load_kb(), load_instances("generated"); travel_params.json {10 min, 25 km/h}
+%  tests              : 596 collected (586 passed, 10 skipped)
+%  not shown          : pipeline + LLM re-check (only a 25 Nov run, before the multi-day prompt);
+%                       gpt-oss-120b codegen (never completed: no records)
