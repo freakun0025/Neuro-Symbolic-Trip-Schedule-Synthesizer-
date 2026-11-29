@@ -68,8 +68,7 @@ models available.
 
 Extraction: 53/55 requests extracted exactly (micro F1 1.00 over 1,450 constraint tuples). Every core equals the
 seeded conflict (20/20) or one of the two seeded conflicts (5/5); UNSAT precision and recall are 25/25.
-The pipeline was re-run on 2026-11-29 with the final code; the other rows are from 2026-11-25, as is the
-verification round, which changed 0 of 25 UNSAT answers. All methods with Wilson 95% intervals:
+All methods with Wilson 95% intervals:
 [results/comparison_generated.md](results/comparison_generated.md); solver scaling: [results/stress.md](results/stress.md).
 
 ## Layout

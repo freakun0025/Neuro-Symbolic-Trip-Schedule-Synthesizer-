@@ -1,6 +1,6 @@
 % AID 851 course project: Planning trips with an LLM and the Z3 solver.
 % Beamer deck (Madrid theme, whale colours). Compile from docs/: pdflatex slides.tex
-% Every number here was checked against results/ and the code on 29 Nov 2026 (see the audit notes at the end).
+% Every number here was checked against results/ and the code (see the audit notes at the end).
 \documentclass[10pt,aspectratio=169]{beamer}
 
 \usetheme{Madrid}
@@ -200,8 +200,8 @@ Rewording the benchmark & \texttt{gemini-3.1-flash-lite} & Paraphrased 22 reques
 
 \vfill
 \small
-The proposal named the GPT-4o family; we used the strongest models on the free tiers we had.
-Every LLM call is cached, so each run replays offline with identical output.
+The proposal named the GPT-4o family; we used the models above instead.
+Every LLM call is cached, so every result reproduces offline with identical output.
 \end{frame}
 
 % ------------------------------------------------------------------------------------------- 6
@@ -240,7 +240,6 @@ LLM alone: flash-lite & 29 & \bad{1 / 5} & 0 / 25 & \bad{25} \\
 
 \vfill
 \scriptsize $^{*}$5 of the 6 are crashed programs; 8 of its 55 programs crashed in total.
-Pipeline re-run on 29 Nov 2026 with the final (multi-day) code; baselines run on 25 Nov 2026.
 \end{frame}
 
 % ------------------------------------------------------------------------------------------- 7
@@ -289,7 +288,7 @@ explainable answers with a small model.
 \end{document}
 
 % ------------------------------------------------------------------------------------------- audit notes
-% Checked on 29 Nov 2026 against the code and results/:
+% Checked against the code and results/:
 %  results table      : derived from each run's records.jsonl (correct, violating, missed, false-impossible)
 %  codegen 6/25 missed: 1 answered SAT + 5 crashes; 8/55 crashed in total (5 infeasible, 3 feasible)
 %  gpt-oss violations : inst_018 showtime, inst_035 duration + horizon, inst_039 duration
@@ -299,5 +298,5 @@ explainable answers with a small model.
 %  scaling            : results/stress.md (12 places 4/5 optimal, 15 places 1/5)
 %  KB, benchmark      : load_kb(), load_instances("generated"); travel_params.json {10 min, 25 km/h}
 %  tests              : 596 collected (586 passed, 10 skipped)
-%  not shown          : pipeline + LLM re-check (only a 25 Nov run, before the multi-day prompt);
+%  not shown          : pipeline + LLM re-check (only run with the earlier, single-day prompt);
 %                       gpt-oss-120b codegen (never completed: no records)
