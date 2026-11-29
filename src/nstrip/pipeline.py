@@ -53,7 +53,8 @@ def run_pipeline(text: str | None, kb: KB, client: LLMClient | None = None, ir: 
         if ir is None:
             return PipelineResult(status=Status.EXTRACTION_FAILED, llm_attempts=attempts, error=err,
                                   timings_ms=timings,
-                                  explanation="The request could not be turned into valid constraints.")
+                                  explanation="The request could not be turned into valid constraints."
+                                  + (f" The last problem was: {err}" if err else ""))
 
     def stop(status: Status, explanation: str, **extra) -> PipelineResult:
         return PipelineResult(status=status, ir=ir, explanation=explanation, timings_ms=timings,

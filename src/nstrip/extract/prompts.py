@@ -2,6 +2,7 @@
 
 import json
 
+from nstrip.config import MAX_DAYS
 from nstrip.kb.loader import KB
 
 SYSTEM_RULES = """You convert a traveller's request for a trip of one or more days in {city} into JSON matching the
@@ -23,6 +24,12 @@ Rules:
   day_end "18:00").
 - day on a place: only if the user ties that place to a specific day ("the zoo on day 2" -> 2, "on the last day"
   -> the number of the last day); otherwise null.
+- NEVER change one of the user's numbers to make the JSON valid. Record what they said and let the system
+  report the problem. Two cases you must not quietly fix:
+  - The TRIP is longer than {max_days} days ("10 days in {city}"): set days {max_days} and requested_days 10.
+    requested_days describes the LENGTH OF THE TRIP and nothing else; in every other case it is null.
+  - A PLACE is tied to a day after the end of the trip ("two days ... the zoo on day 5"): keep days 2 and that
+    place's day 5 exactly as said. Do not move the place to another day and do not make the trip longer.
 - budget: the total amount of money for the whole trip in whole {currency}, rounded down; null if not mentioned.
 - earliest_start / latest_end: only for a time the user gives for that specific place
   ("lunch at Maxwell after 1pm" -> earliest_start "13:00"; "finish the zoo by 3pm" -> latest_end "15:00").
@@ -57,7 +64,7 @@ def place_list(kb: KB) -> str:
 
 
 def render_prompt(text: str, kb: KB, schema: dict) -> list[dict]:
-    system = (SYSTEM_RULES.format(city=kb.city, currency=kb.currency)
+    system = (SYSTEM_RULES.format(city=kb.city, currency=kb.currency, max_days=MAX_DAYS)
               + f"\n\nPlace list (id: name):\n{place_list(kb)}"
               + f"\n\nJSON schema:\n{json.dumps(schema)}")
     messages = [{"role": "system", "content": system}]

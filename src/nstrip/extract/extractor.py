@@ -13,6 +13,10 @@ from nstrip.models.ir import TripRequestIR, make_ir_model
 
 FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
 
+# Validation failures the model must not be asked to "correct": the request itself is self-contradictory, so
+# every correction alters what the user said. Report the first honest extraction instead.
+TERMINAL_ERRORS = frozenset({"day_past_end_of_trip"})
+
 
 @lru_cache(maxsize=8)
 def ir_model(kb_ids: tuple[str, ...]) -> type[TripRequestIR]:
@@ -41,6 +45,8 @@ def _ask(messages: list[dict], kb: KB, client: LLMClient,
             return model.model_validate_json(FENCE.sub("", raw)), attempt, None
         except ValidationError as e:
             error = short_errors(e)
+            if any(err["type"] in TERMINAL_ERRORS for err in e.errors()):
+                return None, attempt, error
             messages = messages + [
                 {"role": "assistant", "content": raw},
                 {"role": "user", "content": f"Your JSON was invalid:\n{error}\nReturn the corrected JSON only."},

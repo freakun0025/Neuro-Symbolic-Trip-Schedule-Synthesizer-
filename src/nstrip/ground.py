@@ -6,7 +6,7 @@ to the user):
 - end = the earlier of day_end and start + duration_limit; else 21:00 (or midnight if the day starts later).
 """
 
-from nstrip.config import DEFAULT_DAY_END, DEFAULT_DAY_START
+from nstrip.config import DEFAULT_DAY_END, DEFAULT_DAY_START, MAX_DAYS
 from nstrip.kb.loader import KB
 from nstrip.models import to_hhmm, to_minutes
 from nstrip.models.ir import TripRequestIR
@@ -15,6 +15,10 @@ from nstrip.models.problem import Activity, ProblemInstance
 
 def ground(ir: TripRequestIR, kb: KB, source: str = "extracted") -> ProblemInstance:
     defaults: list[str] = []
+    clamped: list[str] = []
+    if ir.requested_days is not None:
+        clamped.append(f"you asked for {ir.requested_days} days; the planner handles at most {MAX_DAYS}, "
+                       f"so this is a {ir.days}-day trip")
     start = to_minutes(ir.day_start) if ir.day_start else None
     end = to_minutes(ir.day_end) if ir.day_end else None
     limit = ir.duration_limit_min
@@ -58,5 +62,5 @@ def ground(ir: TripRequestIR, kb: KB, source: str = "extracted") -> ProblemInsta
         start_location=ir.start_location, return_to_start=ir.return_to_start,
         activities=acts, precedences=[(p.before, p.after) for p in ir.precedences],
         transit={a: {b: kb.transit[a][b] for b in ids} for a in ids},
-        assumed_defaults=defaults, source=source,
+        assumed_defaults=defaults, clamped=clamped, source=source,
     )

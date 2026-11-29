@@ -32,6 +32,7 @@ class ProblemInstance(Model):
     precedences: list[tuple[str, str]] = []
     transit: dict[str, dict[str, NonNeg]]  # minutes, restricted to activities + start_location
     assumed_defaults: list[str] = []
+    clamped: list[str] = []  # requirements the planner could not take as given; always shown to the user
     source: Literal["extracted", "gold"]
 
     @model_validator(mode="after")

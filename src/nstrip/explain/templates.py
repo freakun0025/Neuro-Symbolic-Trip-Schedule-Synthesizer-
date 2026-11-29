@@ -34,6 +34,8 @@ def render_plan(p: ProblemInstance, plan: Plan, currency: str = "SGD") -> str:
         lines.append("Left out (optional, did not fit together with the rest): " + ", ".join(skipped) + ".")
     if p.assumed_defaults:
         lines.append("Assumed: " + "; ".join(p.assumed_defaults) + ".")
+    if p.clamped:
+        lines.append("Note: " + "; ".join(p.clamped) + ".")
     if not plan.optimal:
         lines.append("Note: the optimiser timed out, so this plan is valid but may not be the best one.")
     return "\n".join(lines)
@@ -136,4 +138,6 @@ def render_diagnosis(p: ProblemInstance, d: Diagnosis, currency: str = "SGD") ->
         lines.append("Opening hours and showtimes are facts about the places and cannot be changed.")
     if p.assumed_defaults:
         lines.append("Assumed: " + "; ".join(p.assumed_defaults) + ".")
+    if p.clamped:
+        lines.append("Note: " + "; ".join(p.clamped) + ".")
     return "\n".join(lines)

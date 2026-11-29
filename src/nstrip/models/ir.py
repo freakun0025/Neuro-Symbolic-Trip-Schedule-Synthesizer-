@@ -7,6 +7,7 @@ import math
 from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, create_model, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from nstrip.config import MAX_DAYS
 from nstrip.models import Model, NonNeg, to_minutes
@@ -39,6 +40,9 @@ class PrecedenceSpec(Model):
 class TripRequestIR(Model):
     schema_version: Literal["1.0"] = "1.0"
     days: Annotated[int, Field(ge=1, le=MAX_DAYS)] = 1  # day_start/day_end/duration_limit apply to EVERY day
+    # What the user asked for when that is longer than the planner handles. `days` is then MAX_DAYS, and the
+    # difference is reported to the user instead of being silently dropped (never set for a trip that fits).
+    requested_days: Annotated[int, Field(gt=MAX_DAYS)] | None = None
     day_start: TimeStr | None = None
     day_end: TimeStr | None = None
     duration_limit_min: Annotated[int, Field(gt=0, le=1440)] | None = None  # "I have 4 hours" -> 240
@@ -68,9 +72,18 @@ class TripRequestIR(Model):
                 raise ValueError(f"precedence uses places that are not in activities: {sorted(missing)}")
         if self.day_start and self.day_end and to_minutes(self.day_start) >= to_minutes(self.day_end):
             raise ValueError("day_start must be before day_end")
+        if self.requested_days is not None and self.days != MAX_DAYS:
+            raise ValueError(f"requested_days is only for trips longer than {MAX_DAYS} days, "
+                             f"and days must then be {MAX_DAYS}")
         for a in self.activities:
             if a.day is not None and a.day > self.days:
-                raise ValueError(f"{a.location_id} is on day {a.day}, but the trip has only {self.days} day(s)")
+                # The user's own words contradict each other. Tagged so extraction reports it instead of
+                # retrying: a retry can only "fix" it by moving the place or lengthening the trip, and both
+                # silently answer a question the user did not ask.
+                raise PydanticCustomError(
+                    "day_past_end_of_trip",
+                    "{location_id} is on day {day}, but the trip has only {days} day(s)",
+                    {"location_id": a.location_id, "day": a.day, "days": self.days})
         if self.return_to_start and self.start_location is None:
             raise ValueError("return_to_start needs a start_location")
         return self
