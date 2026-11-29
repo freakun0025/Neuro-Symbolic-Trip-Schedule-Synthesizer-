@@ -27,7 +27,7 @@ Specs: [context/PRD.md](context/PRD.md) (what), [context/ARCHITECTURE.md](contex
 
 ```bash
 uv sync --extra dev            # Python 3.11+, or: pip install -e ".[dev]"
-uv run pytest -q               # ~575 tests, offline, a few minutes
+uv run pytest -q               # ~595 tests, offline, a few minutes
 uv run nstrip-app              # UI at http://127.0.0.1:7860 (examples work offline via "Re-solve")
 ```
 
@@ -100,7 +100,10 @@ src/nstrip/app/          Gradio UI
 
 - The guarantee is about the **extracted** constraints; extraction accuracy is measured, not assumed.
 - Single city, one opening window per place, approximate KB values (see `checked` in the CSV). Trips of up to 7
-  days with the same hours and base every day; multi-day is tested offline, but not yet on the LLM or the benchmark.
+  days with the same hours and base every day; multi-day is tested offline and on the extraction model (replayed
+  from the committed cache), but the 55 benchmark instances are all single-day, so multi-day has no benchmark
+  numbers. A longer trip than the planner handles, or a place pinned past the end of the trip, is reported to the
+  user, never quietly adjusted.
 - Cores are **minimal** (irreducible), not minimum. Single fixes are per member, each re-solved on the full problem;
   with several conflicts, combined repairs are the exact Pareto front (at most 5 shown).
 - Above ~15 places the optional-subset optimisation is not always proven optimal within budget (plans stay valid).
